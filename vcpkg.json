@@ -1,0 +1,14 @@
+{
+    "$schema": "https://githubusercontent.com",
+    "dependencies": [
+      {
+        "name": "spdlog",
+        "features": [
+          "wchar"
+        ]
+      },
+      "fmt",
+      "rapidcsv",
+      "directxtk"
+    ]
+}
