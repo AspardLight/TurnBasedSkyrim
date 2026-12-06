@@ -31,17 +31,20 @@ namespace TurnBasedMVP
         std::chrono::steady_clock::time_point turnStartTime;
     } g_state;
 
-    void SetActorFrozen(RE::Actor* a_actor, bool a_freeze)
+        void SetActorFrozen(RE::Actor* a_actor, bool a_freeze)
     {
         if (!a_actor || a_actor->IsPlayerRef()) {
             return;
         }
 
-        a_actor->boolBits.set(RE::Actor::BOOL_BITS::kParalyzed, a_freeze);
         if (a_freeze) {
+            a_actor->boolBits.set(RE::Actor::BOOL_BITS::kParalyzed);
             a_actor->StopMoving(1.0f);
+        } else {
+            a_actor->boolBits.reset(RE::Actor::BOOL_BITS::kParalyzed);
         }
     }
+
 
     void SetPlayerAttackAllowed(bool a_allowed)
     {
@@ -65,7 +68,7 @@ namespace TurnBasedMVP
         g_state.currentIndex = 0;
 
         if (a_notify) {
-            RE::DebugNotification("[Пошаговый бой] Отключён (Реалтайм)");
+            RE::SendHUDMessage::ShowHUDMessage("[Пошаговый бой] Отключён (Реалтайм)");
         }
     }
 
@@ -104,11 +107,11 @@ namespace TurnBasedMVP
 
         if (active->IsPlayerRef()) {
             SetPlayerAttackAllowed(true);
-            RE::DebugNotification("[Пошаговый бой] Твой ход (Enter - конец хода)");
+            RE::SendHUDMessage::ShowHUDMessage("[Пошаговый бой] Твой ход (Enter - конец хода)");
         } else {
             SetPlayerAttackAllowed(false);
             std::string msg = std::string("[Пошаговый бой] Ход врага: ") + active->GetName();
-            RE::DebugNotification(msg.c_str());
+            RE::SendHUDMessage::ShowHUDMessage(msg.c_str());
         }
     }
 
@@ -165,7 +168,7 @@ namespace TurnBasedMVP
                     if (!g_state.actionUsed) {
                         g_state.actionUsed = true;
                         SetPlayerAttackAllowed(false);
-                        RE::DebugNotification("Действие потрачено (нажми Enter для конца хода)");
+                        RE::SendHUDMessage::ShowHUDMessage("Действие потрачено (нажми Enter для конца хода)");
                     }
                 } else {
                     NextTurn();
@@ -250,7 +253,7 @@ namespace TurnBasedMVP
                     if (!g_state.enabled) {
                         UnfreezeAllAndReset(true);
                     } else {
-                        RE::DebugNotification("[Пошаговый бой] Режим снова активен");
+                        RE::SendHUDMessage::ShowHUDMessage("[Пошаговый бой] Режим снова активен");
                     }
                 }
 
@@ -294,10 +297,10 @@ namespace TurnBasedMVP
 
         if (active->IsPlayerRef()) {
             if (g_state.distanceMoved + step > MAX_MOVE_DISTANCE) {
-                a_player->SetPosition(g_state.lastPos);
+                a_player->SetPosition(g_state.lastPos, true);
                 if (!g_state.moveLockedNotified) {
                     g_state.moveLockedNotified = true;
-                    RE::DebugNotification("Очки движения исчерпаны!");
+                    RE::SendHUDMessage::ShowHUDMessage("Очки движения исчерпаны!");
                 }
             } else {
                 g_state.distanceMoved += step;
