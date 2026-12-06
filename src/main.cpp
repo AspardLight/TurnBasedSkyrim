@@ -1,5 +1,7 @@
 #include <RE/Skyrim.h>
+#include <RE/S/SendHUDMessage.h>
 #include <SKSE/SKSE.h>
+
 
 #include <chrono>
 #include <string>
