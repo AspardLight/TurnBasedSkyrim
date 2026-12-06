@@ -2,7 +2,6 @@
 #include <RE/S/SendHUDMessage.h>
 #include <SKSE/SKSE.h>
 
-
 #include <chrono>
 #include <string>
 #include <vector>
@@ -31,7 +30,15 @@ namespace TurnBasedMVP
         std::chrono::steady_clock::time_point turnStartTime;
     } g_state;
 
-        void SetActorFrozen(RE::Actor* a_actor, bool a_freeze)
+    void Notify(const std::string& a_text)
+    {
+        RE::SendHUDMessage::ShowHUDMessage(a_text.c_str());
+        if (auto* console = RE::ConsoleLog::GetSingleton()) {
+            console->Print(a_text.c_str());
+        }
+    }
+
+    void SetActorFrozen(RE::Actor* a_actor, bool a_freeze)
     {
         if (!a_actor || a_actor->IsPlayerRef()) {
             return;
@@ -44,7 +51,6 @@ namespace TurnBasedMVP
             a_actor->boolBits.reset(RE::Actor::BOOL_BITS::kParalyzed);
         }
     }
-
 
     void SetPlayerAttackAllowed(bool a_allowed)
     {
@@ -68,7 +74,7 @@ namespace TurnBasedMVP
         g_state.currentIndex = 0;
 
         if (a_notify) {
-            RE::SendHUDMessage::ShowHUDMessage("[Пошаговый бой] Отключён (Реалтайм)");
+            Notify("[TurnBased] Combat OFF (Realtime)");
         }
     }
 
@@ -107,11 +113,10 @@ namespace TurnBasedMVP
 
         if (active->IsPlayerRef()) {
             SetPlayerAttackAllowed(true);
-            RE::SendHUDMessage::ShowHUDMessage("[Пошаговый бой] Твой ход (Enter - конец хода)");
+            Notify("[TurnBased] YOUR TURN (Enter = End Turn)");
         } else {
             SetPlayerAttackAllowed(false);
-            std::string msg = std::string("[Пошаговый бой] Ход врага: ") + active->GetName();
-            RE::SendHUDMessage::ShowHUDMessage(msg.c_str());
+            Notify(std::string("[TurnBased] Enemy Turn: ") + active->GetName());
         }
     }
 
@@ -168,7 +173,7 @@ namespace TurnBasedMVP
                     if (!g_state.actionUsed) {
                         g_state.actionUsed = true;
                         SetPlayerAttackAllowed(false);
-                        RE::SendHUDMessage::ShowHUDMessage("Действие потрачено (нажми Enter для конца хода)");
+                        Notify("[TurnBased] Action spent (Press Enter)");
                     }
                 } else {
                     NextTurn();
@@ -253,7 +258,7 @@ namespace TurnBasedMVP
                     if (!g_state.enabled) {
                         UnfreezeAllAndReset(true);
                     } else {
-                        RE::SendHUDMessage::ShowHUDMessage("[Пошаговый бой] Режим снова активен");
+                        Notify("[TurnBased] Mode ENABLED");
                     }
                 }
 
@@ -300,7 +305,7 @@ namespace TurnBasedMVP
                 a_player->SetPosition(g_state.lastPos, true);
                 if (!g_state.moveLockedNotified) {
                     g_state.moveLockedNotified = true;
-                    RE::SendHUDMessage::ShowHUDMessage("Очки движения исчерпаны!");
+                    Notify("[TurnBased] Movement points spent!");
                 }
             } else {
                 g_state.distanceMoved += step;
@@ -312,14 +317,13 @@ namespace TurnBasedMVP
 
             auto elapsed = std::chrono::duration<float>(
                 std::chrono::steady_clock::now() - g_state.turnStartTime).count();
+				if (elapsed >= ENEMY_TURN_TIMEOUT || g_state.distanceMoved >= MAX_MOVE_DISTANCE * 1.5f) {
+NextTurn();
+}
+}
+}
 
-            if (elapsed >= ENEMY_TURN_TIMEOUT || g_state.distanceMoved >= MAX_MOVE_DISTANCE * 1.5f) {
-                NextTurn();
-            }
-        }
-    }
-
-struct PlayerUpdateHook
+    struct PlayerUpdateHook
     {
         static void thunk(RE::PlayerCharacter* a_this, float a_delta)
         {
@@ -329,13 +333,15 @@ struct PlayerUpdateHook
         static inline REL::Relocation<decltype(thunk)> func;
     };
 
-    void Install()
+    void OnMessage(SKSE::MessagingInterface::Message* a_msg)
     {
-        REL::Relocation<> playerVtbl{ RE::VTABLE_PlayerCharacter[0] };
-        PlayerUpdateHook::func = playerVtbl.write_vfunc(0xAD, PlayerUpdateHook::thunk);
+        if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
+            REL::Relocation<std::uintptr_t> playerVtbl{ RE::VTABLE_PlayerCharacter[0] };
+            PlayerUpdateHook::func = playerVtbl.write_vfunc(0xAD, PlayerUpdateHook::thunk);
 
-        if (auto* inputMgr = RE::BSInputDeviceManager::GetSingleton()) {
-            inputMgr->AddEventSink(InputEventSink::GetSingleton());
+            if (auto* inputMgr = RE::BSInputDeviceManager::GetSingleton()) {
+                inputMgr->AddEventSink(InputEventSink::GetSingleton());
+            }
         }
     }
 }
@@ -343,6 +349,8 @@ struct PlayerUpdateHook
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
     SKSE::Init(a_skse);
-    TurnBasedMVP::Install();
+    if (auto* messaging = SKSE::GetMessagingInterface()) {
+        messaging->RegisterListener(TurnBasedMVP::OnMessage);
+    }
     return true;
 }
