@@ -1,0 +1,34 @@
+name: Build TurnBasedMVP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Checkout latest CommonLibSSE-NG (1.7.104 support)
+        uses: actions/checkout@v4
+        with:
+          repository: alandtse/CommonLibSSE-NG
+          path: extern/CommonLibSSE-NG
+
+      - name: Configure CMake
+        run: >
+          cmake -B build -A x64
+          -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+          -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+
+      - name: Build Release DLL
+        run: cmake --build build --config Release
+
+      - name: Upload TurnBasedMVP.dll
+        uses: actions/upload-artifact@v4
+        with:
+          name: TurnBasedMVP-1.7.104
+          path: build/Release/TurnBasedMVP.dll
