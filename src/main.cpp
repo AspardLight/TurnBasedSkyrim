@@ -12,7 +12,8 @@ namespace TurnBasedMVP
 {
     constexpr float MAX_MOVE_DISTANCE = 600.0f;
     constexpr float ENEMY_TURN_TIMEOUT = 4.5f;
-    constexpr float COMBAT_SCAN_RADIUS = 3000.0f;
+    constexpr float COMBAT_SCAN_RADIUS = 6500.0f;
+    constexpr float COMBAT_ESCAPE_RADIUS = 7500.0f;
     constexpr std::uint32_t KEY_END_TURN = 28;
     constexpr std::uint32_t KEY_EMERGENCY = 66;
 
@@ -24,6 +25,7 @@ namespace TurnBasedMVP
         std::size_t currentIndex = 0;
 
         RE::NiPoint3 lastPos{};
+        RE::NiPoint3 playerHoldPos{};
         float distanceMoved = 0.0f;
         bool actionUsed = false;
         bool moveLockedNotified = false;
@@ -106,6 +108,9 @@ namespace TurnBasedMVP
         }
 
         g_state.lastPos = active->GetPosition();
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            g_state.playerHoldPos = player->GetPosition();
+        }
         g_state.distanceMoved = 0.0f;
         g_state.actionUsed = false;
         g_state.moveLockedNotified = false;
@@ -184,47 +189,40 @@ namespace TurnBasedMVP
         }
     };
 
-    void TryStartTurnCombat(RE::PlayerCharacter* a_player)
+    void ScanNewEnemies(RE::PlayerCharacter* a_player)
     {
-        std::vector<RE::FormID> newQueue;
-        newQueue.push_back(a_player->GetFormID());
-
         auto* npcKeyword = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ActorTypeNPC");
         auto* processLists = RE::ProcessLists::GetSingleton();
         auto playerPos = a_player->GetPosition();
 
-        if (processLists) {
-            for (auto& handle : processLists->highActorHandles) {
-                auto actor = handle.get();
-                if (!actor || actor->IsPlayerRef() || actor->IsDead()) {
-                    continue;
-                }
-                if (actor->IsPlayerTeammate() || !actor->IsInCombat()) {
-                    continue;
-                }
-                if (npcKeyword && !actor->HasKeyword(npcKeyword)) {
-                    continue;
-                }
-                if (actor->GetPosition().GetDistance(playerPos) <= COMBAT_SCAN_RADIUS) {
-                    newQueue.push_back(actor->GetFormID());
-                }
-            }
-        }
-
-        if (newQueue.size() <= 1) {
+        if (!processLists) {
             return;
         }
 
-        g_state.inTurnCombat = true;
-        g_state.queue = std::move(newQueue);
+        for (auto& handle : processLists->highActorHandles) {
+            auto actor = handle.get();
+            if (!actor || actor->IsPlayerRef() || actor->IsDead()) {
+                continue;
+            }
+            if (actor->IsPlayerTeammate() || !actor->IsInCombat()) {
+                continue;
+            }
+            if (npcKeyword && !actor->HasKeyword(npcKeyword)) {
+                continue;
+            }
+            if (actor->GetPosition().GetDistance(playerPos) > COMBAT_SCAN_RADIUS) {
+                continue;
+            }
 
-        for (auto id : g_state.queue) {
-            if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+            auto id = actor->GetFormID();
+            if (std::find(g_state.queue.begin(), g_state.queue.end(), id) == g_state.queue.end()) {
+                g_state.queue.push_back(id);
                 actor->AddAnimationGraphEventSink(AnimEventSink::GetSingleton());
+                if (g_state.inTurnCombat) {
+                    SetActorFrozen(actor, true);
+                }
             }
         }
-
-        StartTurnForIndex(0);
     }
 
     class InputEventSink : public RE::BSTEventSink<RE::InputEvent*>
@@ -241,6 +239,10 @@ namespace TurnBasedMVP
             RE::BSTEventSource<RE::InputEvent*>*) override
         {
             if (!a_events) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) {
                 return RE::BSEventNotifyControl::kContinue;
             }
 
@@ -281,12 +283,38 @@ namespace TurnBasedMVP
 
         if (!g_state.inTurnCombat) {
             if (a_player->IsInCombat()) {
-                TryStartTurnCombat(a_player);
+                g_state.queue.clear();
+                g_state.queue.push_back(a_player->GetFormID());
+                ScanNewEnemies(a_player);
+                if (g_state.queue.size() > 1) {
+                    g_state.inTurnCombat = true;
+                    StartTurnForIndex(0);
+                } else {
+                    g_state.queue.clear();
+                }
             }
             return;
         }
 
-        if (!a_player->IsInCombat()) {
+        // Подхватываем в очередь новых врагов, которые сагрились уже в процессе боя
+        ScanNewEnemies(a_player);
+
+        // Выход из боя только если все враги мертвы или игрок убежал далеко (> 7500 юнитов)
+        bool anyEnemyInRange = false;
+        auto playerPos = a_player->GetPosition();
+        for (auto id : g_state.queue) {
+            if (id == a_player->GetFormID()) {
+                continue;
+            }
+            if (auto* enemy = RE::TESForm::LookupByID<RE::Actor>(id); enemy && !enemy->IsDead()) {
+                if (enemy->GetPosition().GetDistance(playerPos) <= COMBAT_ESCAPE_RADIUS) {
+                    anyEnemyInRange = true;
+                    break;
+                }
+            }
+        }
+
+        if (!anyEnemyInRange) {
             UnfreezeAllAndReset(true);
             return;
         }
@@ -312,16 +340,20 @@ namespace TurnBasedMVP
                 g_state.lastPos = currentPos;
             }
         } else {
+            // В чужой ход удерживаем игрока на месте!
+            a_player->SetPosition(g_state.playerHoldPos, true);
+
             g_state.distanceMoved += step;
             g_state.lastPos = currentPos;
 
             auto elapsed = std::chrono::duration<float>(
                 std::chrono::steady_clock::now() - g_state.turnStartTime).count();
-				if (elapsed >= ENEMY_TURN_TIMEOUT || g_state.distanceMoved >= MAX_MOVE_DISTANCE * 1.5f) {
-NextTurn();
-}
-}
-}
+
+            if (elapsed >= ENEMY_TURN_TIMEOUT || g_state.distanceMoved >= MAX_MOVE_DISTANCE * 1.5f) {
+                NextTurn();
+            }
+        }
+    }
 
     struct PlayerUpdateHook
     {
